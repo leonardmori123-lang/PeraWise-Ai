@@ -17,12 +17,16 @@
 // The real firebase-config.js of the deployed site is not part of the submission copy.
 // ============================================================================
 
+// Firebase SDK pieces loaded straight from Google's CDN (version 13.1.0), so no npm install is
+// needed. Five parts are used: app, auth, firestore, app-check and ai.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
 import { getAuth } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import { getFirestore } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app-check.js";
 import { getAI, GoogleAIBackend } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-ai.js";
 
+// Tells the app which Firebase project to talk to. These values are not secrets. The data is
+// protected by firestore.rules and App Check, not by hiding this object.
 const firebaseConfig = {
   apiKey: "YOUR_FIREBASE_API_KEY",
   authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
@@ -33,19 +37,27 @@ const firebaseConfig = {
   appId: "YOUR_APP_ID"
 };
 
+// On localhost or 127.0.0.1, App Check prints a debug token in the browser console instead of
+// calling reCAPTCHA. That token has to be registered in the Firebase console. Local testing only.
 // Debug token is only used when running on your own computer
 if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
   self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
 }
 
+// Starts the Firebase app with the config above.
 export const app = initializeApp(firebaseConfig);
 
+// Turns on App Check with reCAPTCHA Enterprise, so the Firebase services answer only the real,
+// authorized site. Tokens refresh by themselves.
 // Paste your reCAPTCHA Enterprise site key here (Google Cloud console). It is used by Firebase App Check.
 initializeAppCheck(app, {
   provider: new ReCaptchaEnterpriseProvider("YOUR_RECAPTCHA_ENTERPRISE_SITE_KEY"),
   isTokenAutoRefreshEnabled: true,
 });
 
+// The three objects every other file imports: auth (login), db (Firestore) and ai (Firebase AI
+// Logic). GoogleAIBackend means Gemini through the Gemini Developer API. The Gemini key stays on
+// Firebase's side and is never in this code.
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 export const ai = getAI(app, { backend: new GoogleAIBackend() });

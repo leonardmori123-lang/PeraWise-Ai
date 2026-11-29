@@ -1,3 +1,8 @@
+// ai-tools.js: the six actions the AI may request (Gemini function calling). Part 1, TOOLS,
+// describes each function to Gemini. Part 2 is the code that runs when Gemini asks for one. The AI
+// never gets a user id and never touches Firestore; the app runs each function with the logged-in
+// user's id.
+
 import { Schema } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-ai.js";
 import {
   CATEGORIES, addExpense, getExpensesInRange, isValidDate, todayString, formatPeso,
@@ -9,9 +14,14 @@ import {
 
 console.info("ai-tools.js loaded");
 
+// TOOLS tells Gemini which functions exist. Each one has a name, a description (when to use it) and
+// parameters built with Schema. optionalProperties lists what the AI may leave out. Gemini can
+// request only these six and nothing else.
 export const TOOLS = [
   {
     functionDeclarations: [
+      // 1. add_expense: saves a normal expense (own money, for yourself). Not for utang or split
+      // bills.
       {
         name: "add_expense",
         description:
@@ -36,6 +46,8 @@ export const TOOLS = [
           optionalProperties: ["note", "date"],
         }),
       },
+      // 2. get_spending_summary: total spending between two dates, with an optional category
+      // filter.
       {
         name: "get_spending_summary",
         description:
@@ -51,6 +63,8 @@ export const TOOLS = [
           optionalProperties: ["category"],
         }),
       },
+      // 3. record_utang: a friend owes the user (they_owe_me) or the user owes a friend
+      // (i_owe_them).
       {
         name: "record_utang",
         description:
@@ -75,6 +89,7 @@ export const TOOLS = [
           optionalProperties: ["note", "date"],
         }),
       },
+      // 4. record_repayment: utang was paid back. Only works when that utang is already recorded.
       {
         name: "record_repayment",
         description:
@@ -97,6 +112,8 @@ export const TOOLS = [
           optionalProperties: ["note", "date"],
         }),
       },
+      // 5. split_bill: divides one bill equally. The description tells the AI never to work out the
+      // shares and never to list the user.
       {
         name: "split_bill",
         description:
@@ -121,6 +138,7 @@ export const TOOLS = [
           optionalProperties: ["paid_by", "note", "date"],
         }),
       },
+      // 6. get_balances: who owes whom, or one friend's balance and recent entries.
       {
         name: "get_balances",
         description:
@@ -138,14 +156,22 @@ export const TOOLS = [
   },
 ];
 
+// From here down is Part 2: the code that runs the functions. findCategory matches the AI's
+// category to the real list without caring about letter case. Returns undefined when nothing
+// matches.
 function findCategory(categoryName) {
   return CATEGORIES.find((cat) => cat.toLowerCase() === String(categoryName || "").trim().toLowerCase());
 }
 
+// Rounds a number to 2 decimals (pesos and centavos).
 function roundToTwoDecimals(value) {
   return Math.round(value * 100) / 100;
 }
 
+// Runs add_expense. Rejects an amount that is not a number, is 0 or below, or is ₱10,000,000 or
+// more (same limits as firestore.rules). Checks the date when one was given. An unknown category
+// becomes 'Other'. The note is trimmed to 200 characters and the date defaults to today. Returns a
+// success message.
 async function toolAddExpense(uid, args) {
   const amount = Number(args.amount);
   if (!Number.isFinite(amount) || amount <= 0 || amount >= 10000000) {
@@ -166,6 +192,9 @@ async function toolAddExpense(uid, args) {
   };
 }
 
+// Runs get_spending_summary. Checks both dates and their order, fetches the range, applies the
+// category filter in JavaScript, then totals everything. Returns the total, the count, totals per
+// category and the first 15 expenses. Gemini is told to answer using only these numbers.
 async function toolGetSummary(uid, args) {
   if (!isValidDate(args.start_date) || !isValidDate(args.end_date)) {
     return { error: "start_date and end_date must be real dates written as YYYY-MM-DD." };
@@ -201,6 +230,7 @@ async function toolGetSummary(uid, args) {
   };
 }
 
+// Readable names for the entry types in get_balances results.
 const TYPE_LABELS = {
   lent: "lent",
   borrowed: "borrowed",
@@ -208,6 +238,8 @@ const TYPE_LABELS = {
   i_paid: "user paid back",
 };
 
+// Builds a lookup of the known friend names. If the AI writes 'ana' and the saved name is 'Ana',
+// the saved spelling is used. Unknown names pass through unchanged.
 function makeNameResolver(knownFriends) {
   const nameByKey = new Map();
   for (const rawName of Array.isArray(knownFriends) ? knownFriends : []) {
@@ -220,6 +252,8 @@ function makeNameResolver(knownFriends) {
   };
 }
 
+// Small helpers shared by the tools: readDate (empty = today, invalid = error), readDirection (must
+// be one of the allowed values), shortNote (one clean line) and joinNames (makes 'A, B and C').
 function readDate(dateValue) {
   if (dateValue === undefined || dateValue === null || dateValue === "") return { date: todayString() };
   if (!isValidDate(dateValue)) return { error: "The date must be a real date written as YYYY-MM-DD." };
@@ -239,6 +273,9 @@ function joinNames(names) {
   return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
 }
 
+// Runs record_utang. Checks name, amount, direction and date one after another and returns an error
+// object at the first problem (Gemini reads the error and can fix the call). they_owe_me is saved
+// as type lent; i_owe_them as type borrowed. Saves one entry and returns a confirmation sentence.
 async function toolRecordDebt(uid, args, context) {
   const friend = cleanName(args.friend_name);
   if (friend.error) return { error: friend.error };
@@ -268,6 +305,10 @@ async function toolRecordDebt(uid, args, context) {
   };
 }
 
+// Runs record_repayment. Reads the latest ledger from the server, finds this friend's balance and
+// asks checkRepayment whether the repayment makes sense. If refused, Gemini gets error + reason +
+// missing_utang_amount and can offer to record only the missing part first. If accepted, the entry
+// is saved and the reply says whether the friend is now settled or what is still owed.
 async function toolRecordRepayment(uid, args, context) {
   const friend = cleanName(args.friend_name);
   if (friend.error) return { error: friend.error };
@@ -318,6 +359,10 @@ async function toolRecordRepayment(uid, args, context) {
   return { success: true, message: openingMessage + " " + closingMessage };
 }
 
+// Runs split_bill. Converts the total to cents, checks the participants and the date, then
+// splitBill (ledger-math.js) calculates the shares. A note such as 'Dinner (₱900.00 split 3 ways)'
+// is added and all entries are saved in one batch. The reply depends on who paid: 'Ben and Cris
+// each owe you ₱300.00' (plus any extra centavos you cover) or 'you owe Ben ₱X'.
 async function toolSplitBill(uid, args, context) {
   const centsResult = pesosToCents(args.total_amount);
   if (centsResult.error) return { error: centsResult.error };
@@ -371,6 +416,9 @@ async function toolSplitBill(uid, args, context) {
   return { success: true, message: summaryPrefix + payerName + " paid, so you owe " + payerName + " " + shareText + "." };
 }
 
+// Runs get_balances. With a friend name: that friend's status (owes_you, you_owe, settled) and last
+// 10 entries, or no_utang_recorded with the known names. Without a name: both totals and up to 50
+// friends.
 async function toolGetBalances(uid, args) {
   const entries = await getLedgerFresh(uid);
   const balances = computeBalances(entries);
@@ -414,6 +462,9 @@ async function toolGetBalances(uid, args) {
   };
 }
 
+// The single entry point used by ai-agent.js. Picks the function by name. An unknown name returns
+// an error. Any unexpected failure is caught and turned into a safe message, so a Firestore problem
+// never breaks the chat. uid always comes from the app, never from Gemini.
 export async function runTool(uid, functionName, args, context = {}) {
   console.info("AI requested function:", functionName, args);
   try {

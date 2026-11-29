@@ -1,8 +1,12 @@
+// ledger-ui.js: draws the Who owes whom panel: the two totals, one row per friend and a history
+// list under each row. Every number comes from computeBalances; nothing is stored.
+
 import { deleteLedgerEntry } from "./ledger.js";
 import { computeBalances, formatCents } from "./ledger-math.js";
 
 console.info("ledger-ui.js loaded");
 
+// Display names for the four entry types.
 const TYPE_LABELS = {
   lent: "Lent",
   borrowed: "Borrowed",
@@ -10,22 +14,30 @@ const TYPE_LABELS = {
   i_paid: "You paid back",
 };
 
+// Turns a balance in cents into text: Owes you ₱X, You owe ₱X or Settled.
 function formatBalanceStatus(cents) {
   if (cents > 0) return "Owes you " + formatCents(cents);
   if (cents < 0) return "You owe " + formatCents(-cents);
   return "Settled";
 }
 
+// Called once by main.js. Returns render, clear and getFriendNames.
 export function initLedgerPanel(getUser) {
+  // Page elements used by the panel.
   const owedBox = document.getElementById("ledger-owed");
   const oweBox = document.getElementById("ledger-owe");
   const emptyBox = document.getElementById("ledger-empty");
   const listBox = document.getElementById("friend-list");
   const msgBox = document.getElementById("ledger-message");
 
+  // expandedFriendKeys remembers which friends are open, so a live update does not close them.
+  // friendNamesList is a copy of the names the chat sends to the AI.
   const expandedFriendKeys = new Set();
   let friendNamesList = [];
 
+  // Delete button. Asks for confirmation, disables the button, then deletes. On success nothing is
+  // redrawn by hand; the live listener fires and calls render. On failure a message appears and the
+  // button is enabled again.
   async function handleDeleteEntry(entry, deleteBtn) {
     const user = getUser();
     if (!user) return;
@@ -41,6 +53,8 @@ export function initLedgerPanel(getUser) {
     }
   }
 
+  // Builds one history row: the note (or the type name), the type and date, the amount and a Delete
+  // button. Text is set with textContent.
   function createEntryListItem(entry) {
     const listItem = document.createElement("li");
     listItem.className = "entry";
@@ -74,6 +88,9 @@ export function initLedgerPanel(getUser) {
     return listItem;
   }
 
+  // Builds one friend row. The color class shows positive, negative or settled. The row is a real
+  // button with aria-expanded, so keyboards and screen readers work. Clicking it opens or closes
+  // the history and updates the Set.
   function createFriendListItem(friend, entries) {
     const listItem = document.createElement("li");
     const statusClass = friend.balanceCents > 0 ? "positive" : friend.balanceCents < 0 ? "negative" : "settled";
@@ -112,6 +129,10 @@ export function initLedgerPanel(getUser) {
     return listItem;
   }
 
+  // Redraws the whole panel: remember which row has keyboard focus, recompute the balances, save
+  // the names for the chat, set both totals, show the 'empty' text when there are no friends, group
+  // the entries by friend, rebuild the list, forget open friends that no longer exist, and restore
+  // the focus.
   function render(entries) {
     const activeElement = document.activeElement;
     const activeFriendRow = activeElement && activeElement.closest ? activeElement.closest(".friend") : null;
@@ -144,11 +165,13 @@ export function initLedgerPanel(getUser) {
     }
   }
 
+  // Resets the panel when the user logs out or changes.
   function clear() {
     expandedFriendKeys.clear();
     msgBox.textContent = "";
     render([]);
   }
 
+  // getFriendNames returns a copy (slice), so other files cannot change the original list.
   return { render, clear, getFriendNames: () => friendNamesList.slice() };
 }
